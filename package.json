@@ -1,0 +1,34 @@
+{
+  "name": "seedance2video",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Local Seedance text-to-video craft bench with library and side-by-side compare.",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "prestart": "npm run build",
+    "start": "node server/index.mjs",
+    "predev": "npm run build",
+    "dev": "node scripts/dev.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run typecheck && node --check server/app.mjs && node --check server/index.mjs && node --check server/validate.mjs && node --check public/models.js"
+  },
+  "dependencies": {
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.8",
+    "@types/node": "22.15.21",
+    "@types/react": "19.1.4",
+    "@types/react-dom": "19.1.5",
+    "esbuild": "0.25.4",
+    "tailwindcss": "4.1.8",
+    "typescript": "5.8.3"
+  }
+}
