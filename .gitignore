@@ -6,5 +6,6 @@ node_modules/
 public/build/
 .DS_Store
 *.log
+docs/
 .superpowers/
 .omc/

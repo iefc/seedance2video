@@ -10,14 +10,15 @@ export async function api<T>(
   path: string,
   options: { method?: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<T> {
+  const isFile = typeof Blob !== 'undefined' && options.body instanceof Blob;
   const response = await fetch(path, {
     method: options.method,
     signal: options.signal,
     headers: {
-      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.body !== undefined && !isFile ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.body === undefined ? undefined : isFile ? (options.body as Blob) : JSON.stringify(options.body),
   });
   let result: { error?: { message?: string } };
   try {

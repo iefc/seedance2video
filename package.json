@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Local Seedance text-to-video craft bench with library and side-by-side compare.",
+  "description": "本机 Seedance 视频工作台：文生/图参考、成片库与双窗对比。",
   "engines": {
     "node": ">=20.19.0"
   },
@@ -19,6 +19,7 @@
     "check": "npm run typecheck && node --check server/app.mjs && node --check server/index.mjs && node --check server/validate.mjs && node --check public/models.js"
   },
   "dependencies": {
+    "image-size": "^2.1.0",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },

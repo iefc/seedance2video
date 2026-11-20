@@ -1,4 +1,5 @@
 export type Parameters = {
+  mode: 'text' | 'reference' | 'frames';
   ratio: string;
   resolution: string;
   duration: number;
@@ -16,7 +17,22 @@ export type Model = {
   maxDuration: number;
   autoDuration: boolean;
   audio: boolean;
+  maxReferences: number;
+  frameImages: number;
+  forceAdaptiveFrames: boolean;
+  omniType: boolean;
   profileId?: string;
+};
+
+export type Asset = {
+  id: string;
+  filename: string;
+  name: string;
+  mime: string;
+  size: number;
+  width?: number;
+  height?: number;
+  url: string;
 };
 
 export type TaskResult = {
@@ -33,6 +49,7 @@ export type Task = {
   id: string;
   requestId: string;
   prompt: string;
+  assets?: Asset[];
   parameters: Parameters;
   model: string;
   modelProfile?: string;
@@ -62,6 +79,7 @@ export type Snapshot = {
 export type Draft = {
   prompt: string;
   model: string;
+  assets: Asset[];
   parameters: Parameters;
 };
 

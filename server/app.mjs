@@ -6,6 +6,7 @@ import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { imageSize } from 'image-size';
 import { MODELS, DEFAULT_MODEL, getModel } from '../public/models.js';
 import { AppError, assert, validateGeneration } from './validate.mjs';
 
@@ -14,13 +15,36 @@ const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const MB = 1024 * 1024;
 const ACTIVE = new Set(['submitting', 'queued', 'running']);
 const REMOTE_STATES = new Set(['queued', 'running', 'succeeded', 'failed', 'expired', 'cancelled']);
+const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.mp4': 'video/mp4',
   '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
 };
+
+function detectedImage(bytes) {
+  if (bytes.length > 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  if (bytes.length > 12 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if (bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.length > 10 && /^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6))) return 'image/gif';
+  return null;
+}
+
+function dimensions(bytes) {
+  try {
+    const { width, height } = imageSize(bytes);
+    assert(width > 0 && height > 0, '图片尺寸无效。');
+    return { width, height };
+  } catch {
+    throw new AppError(400, '无法读取图片尺寸，请选择有效图片。');
+  }
+}
 
 async function loadJSON(path, fallback) {
   try { return JSON.parse(await readFile(path, 'utf8')); }
@@ -72,11 +96,12 @@ export async function createApp({
   modelProfile = DEFAULT_MODEL,
   pollInterval = 4000,
 } = {}) {
-  for (const dir of [dataDir, join(dataDir, 'videos')]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [dataDir, join(dataDir, 'videos'), join(dataDir, 'uploads')]) await mkdir(dir, { recursive: true, mode: 0o700 });
   const dbPath = join(dataDir, 'history.json');
   const settingsPath = join(dataDir, 'settings.json');
-  const db = await loadJSON(dbPath, { tasks: [] });
+  const db = await loadJSON(dbPath, { tasks: [], uploads: [] });
   if (!Array.isArray(db.tasks)) db.tasks = [];
+  if (!Array.isArray(db.uploads)) db.uploads = [];
   let settings = await loadJSON(settingsPath, {});
   const listeners = new Set();
   const operations = new Set();
@@ -167,17 +192,31 @@ export async function createApp({
     return data;
   }
 
-  function payloadFor(task) {
-    const content = [{ type: 'text', text: task.prompt }];
-    const parameters = { ...task.parameters };
+  async function payloadFor(task) {
+    const content = task.prompt ? [{ type: 'text', text: task.prompt }] : [];
+    const mode = task.parameters.mode || 'text';
+    for (const [index, asset] of (task.assets || []).entries()) {
+      const bytes = await readFile(join(dataDir, 'uploads', asset.filename));
+      content.push({
+        type: 'image_url',
+        image_url: { url: `data:${asset.mime};base64,${bytes.toString('base64')}` },
+        role: mode === 'frames' ? (index ? 'last_frame' : 'first_frame') : 'reference_image',
+      });
+    }
+    const { mode: _mode, ...parameters } = task.parameters;
     const spec = getModel(task.modelProfile || task.model) || MODELS[0];
     if (!spec.audio) delete parameters.generate_audio;
-    return { model: task.model, content, ...parameters };
+    return {
+      model: task.model,
+      content,
+      ...parameters,
+      ...(spec.omniType && mode === 'reference' && (task.assets || []).length ? { omni_reference_task_type: 'reference' } : {}),
+    };
   }
 
   async function submit(task) {
     try {
-      const result = await ark('/contents/generations/tasks', 'POST', payloadFor(task));
+      const result = await ark('/contents/generations/tasks', 'POST', await payloadFor(task));
       assert(typeof result.id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(result.id), '方舟未返回有效的任务 ID。', 502);
       task.taskId = result.id;
       task.status = 'queued';
@@ -356,7 +395,7 @@ export async function createApp({
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     try {
       const host = req.headers.host || '';
@@ -413,6 +452,22 @@ export async function createApp({
         return json(res, 200, config());
       }
 
+      if (path === '/api/uploads' && req.method === 'POST') {
+        const mime = req.headers['content-type']?.split(';')[0];
+        assert(IMAGE_TYPES[mime], '仅支持 JPG、PNG、WEBP、GIF 图片。', 415);
+        const bytes = await body(req, 30 * MB - 1);
+        assert(detectedImage(bytes) === mime, '文件内容与图片格式不匹配，请选择有效图片。');
+        const id = randomUUID();
+        const filename = `${id}.${IMAGE_TYPES[mime]}`;
+        let name = '参考图片';
+        try { name = decodeURIComponent(req.headers['x-file-name'] || name).slice(0, 200); } catch { /* default */ }
+        const asset = { id, filename, name, mime, size: bytes.length, ...dimensions(bytes), url: `/media/uploads/${filename}` };
+        await writeFile(join(dataDir, 'uploads', filename), bytes, { mode: 0o600 });
+        db.uploads.push(asset);
+        await save();
+        return json(res, 201, asset);
+      }
+
       if (path === '/api/generations' && req.method === 'POST') {
         const input = await jsonBody(req);
         assert(typeof input.requestId === 'string' && /^[a-zA-Z0-9-]{16,100}$/.test(input.requestId), '提交标识无效，请刷新页面重试。');
@@ -422,7 +477,7 @@ export async function createApp({
         const selectedModel = input.model || modelId();
         const spec = modelOptions().find(item => item.id === selectedModel);
         assert(spec, '请选择受支持的模型，或先在设置中配置接入点。');
-        const validated = validateGeneration(input, spec);
+        const validated = validateGeneration(input, db.uploads, spec);
         const now = new Date().toISOString();
         const task = {
           id: randomUUID(),
@@ -474,6 +529,8 @@ export async function createApp({
       }
 
       if (req.method === 'GET' || req.method === 'HEAD') {
+        const upload = db.uploads.find(asset => asset.url === path);
+        if (upload) return await serveFile(req, res, join(dataDir, 'uploads', upload.filename));
         const video = db.tasks.find(task => task.result?.localUrl === path);
         if (video) return await serveFile(req, res, join(dataDir, 'videos', `${video.id}.mp4`), url.searchParams.has('download'));
         const staticFiles = new Set(['/index.html', '/build/app.js', '/build/app.css']);

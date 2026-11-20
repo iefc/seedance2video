@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MODEL, MODELS } from '../../public/models.js';
 import { ApiError, api, errorMessage } from '@/lib/api';
-import { defaults, normalizeDraft, readDraft, storage } from '@/lib/draft';
+import { defaults, normalizeDraft, readDraft, storage, validateImageFile } from '@/lib/draft';
 import type { Config, Draft, Snapshot, Task, View } from '@/types';
 
 export type { View };
@@ -81,7 +81,24 @@ export function useStudio() {
   }, []);
 
   function changeModel(id: string) {
-    updateDraft(normalizeDraft({ ...draftRef.current, model: id }, snapshotRef.current.config.models));
+    const models = snapshotRef.current.config.models;
+    const spec = models.find(m => m.id === id) || models[0];
+    const current = draftRef.current;
+    const assets = current.assets.slice(0, spec.maxReferences || 0);
+    updateDraft(
+      normalizeDraft(
+        {
+          ...current,
+          model: id,
+          assets,
+          parameters: {
+            ...current.parameters,
+            mode: assets.length ? (current.parameters.mode === 'frames' ? 'frames' : 'reference') : 'text',
+          },
+        },
+        models,
+      ),
+    );
     storage.set('selected-model', id);
   }
 
@@ -101,7 +118,13 @@ export function useStudio() {
       showToast('请先填写提示词。');
       return;
     }
-    const payload = { prompt, parameters: current.parameters, model: current.model };
+    const assetIds = current.assets.map(a => a.id);
+    const payload = {
+      prompt,
+      parameters: current.parameters,
+      model: current.model,
+      assetIds,
+    };
     const signature = JSON.stringify(payload);
     if (requestIdentity.current?.signature !== signature) {
       requestIdentity.current = { signature, id: crypto.randomUUID() };
@@ -122,6 +145,63 @@ export function useStudio() {
       submittingRef.current = false;
       setSubmitting(false);
     }
+  }
+
+  async function addAssets(files: FileList | File[]) {
+    const list = Array.from(files);
+    const current = draftRef.current;
+    const models = snapshotRef.current.config.models;
+    const spec = models.find(m => m.id === current.model) || models[0];
+    const room = Math.max(0, (spec.maxReferences || 0) - current.assets.length);
+    if (!room) {
+      showToast(`当前模型最多 ${spec.maxReferences} 张参考图。`);
+      return;
+    }
+    const take = list.slice(0, room);
+    try {
+      for (const file of take) await validateImageFile(file, spec);
+      const uploaded = [];
+      for (const file of take) {
+        const asset = await api<import('@/types').Asset>('/api/uploads', {
+          method: 'POST',
+          body: file,
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-File-Name': encodeURIComponent(file.name || '参考图片'),
+          },
+        });
+        uploaded.push(asset);
+      }
+      const assets = [...current.assets, ...uploaded];
+      updateDraft(
+        normalizeDraft(
+          {
+            ...current,
+            assets,
+            parameters: { ...current.parameters, mode: assets.length ? 'reference' : 'text' },
+          },
+          models,
+        ),
+      );
+      if (list.length > room) showToast(`已添加 ${uploaded.length} 张，其余超出上限未加入。`);
+    } catch (error) {
+      showToast(errorMessage(error));
+    }
+  }
+
+  function removeAsset(id: string) {
+    const current = draftRef.current;
+    const assets = current.assets.filter(a => a.id !== id);
+    updateDraft(
+      normalizeDraft(
+        {
+          ...current,
+          assets,
+          parameters: { ...current.parameters, mode: assets.length ? 'reference' : 'text' },
+        },
+        snapshotRef.current.config.models,
+      ),
+    );
   }
 
   async function recover(taskId: string, arkTaskId: string) {
@@ -145,6 +225,7 @@ export function useStudio() {
         {
           prompt: task.prompt,
           model: task.model,
+          assets: task.assets || [],
           parameters: { ...defaults, ...task.parameters },
         },
         snapshotRef.current.config.models,
@@ -202,6 +283,8 @@ export function useStudio() {
     updateDraft,
     changeModel,
     generate,
+    addAssets,
+    removeAsset,
     reuse,
     recover,
     recache,

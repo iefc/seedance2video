@@ -166,3 +166,79 @@ test('host must be localhost', async t => {
     assert.equal(res.status, 200); // environment ignored Host override
   }
 });
+
+function crc32(buf) {
+  let c = ~0;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+function buildPng(width, height, raw, deflateSync) {
+  const compressed = deflateSync(raw);
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdrData = Buffer.alloc(13);
+  ihdrData.writeUInt32BE(width, 0);
+  ihdrData.writeUInt32BE(height, 4);
+  ihdrData[8] = 8;
+  ihdrData[9] = 2;
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const typeBuf = Buffer.from(type);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+    return Buffer.concat([len, typeBuf, data, crc]);
+  };
+  return Buffer.concat([
+    signature,
+    chunk('IHDR', ihdrData),
+    chunk('IDAT', compressed),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+test('upload reference image and generate with reference_image role', async t => {
+  const { deflateSync } = await import('node:zlib');
+  const f = await fixture(); t.after(() => f.close());
+  const width = 400;
+  const height = 300;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    for (let x = 0; x < width; x++) {
+      const i = row + 1 + x * 3;
+      raw[i] = 40;
+      raw[i + 1] = 80;
+      raw[i + 2] = 120;
+    }
+  }
+  const png = buildPng(width, height, raw, deflateSync);
+  const uploaded = await fetch(`${f.base}/api/uploads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent('ref.png') },
+    body: png,
+  });
+  assert.equal(uploaded.status, 201);
+  const asset = await uploaded.json();
+  assert.equal(asset.width, 400);
+  assert.equal(asset.height, 300);
+  const created = await request(f.base, '/api/generations', input('参考图成片', {
+    assetIds: [asset.id],
+    parameters: { mode: 'reference', duration: 8, ratio: '16:9', resolution: '1080p', generate_audio: true, watermark: false },
+  }));
+  assert.equal(created.status, 202);
+  assert.equal(created.data.task.parameters.mode, 'reference');
+  assert.equal(created.data.task.parameters.resolution, '1080p');
+  const state = await waitForState(f, s => s.tasks[0]?.result?.localUrl);
+  const body = f.calls.find(c => c.method === 'POST')?.body;
+  assert.ok(body);
+  assert.equal(body.omni_reference_task_type, 'reference');
+  assert.equal(body.content.length, 2);
+  assert.equal(body.content[0].type, 'text');
+  assert.equal(body.content[1].role, 'reference_image');
+  assert.match(body.content[1].image_url.url, /^data:image\/png;base64,/);
+  assert.equal(state.tasks[0].assets?.[0]?.id, asset.id);
+});
