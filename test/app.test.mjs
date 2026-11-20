@@ -131,6 +131,30 @@ test('two concurrent tasks both reach localUrl', async t => {
   assert.equal(state.tasks.length, 2);
 });
 
+test('ambiguous create failure marks unknown and does not re-POST', async t => {
+  const f = await fixture({ failCreate: true }); t.after(() => f.close());
+  const created = await request(f.base, '/api/generations', input('模糊失败'));
+  assert.equal(created.status, 202);
+  const state = await waitForState(f, s => s.tasks[0]?.status === 'unknown');
+  assert.match(state.tasks[0].error.message, /方舟控制台|确认|不要重复提交/);
+  assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
+  await new Promise(r => setTimeout(r, 120));
+  assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
+});
+
+test('download failure keeps remoteUrl; cache retry saves after download recovers', async t => {
+  const f = await fixture({ failDownload: true }); t.after(() => f.close());
+  await request(f.base, '/api/generations', input('落盘失败'));
+  const failed = await waitForState(f, s => s.tasks[0]?.result?.cacheStatus === 'failed');
+  assert.ok(failed.tasks[0].result.remoteUrl);
+  assert.equal(failed.tasks[0].result.localUrl, undefined);
+  f.flags.failDownload = false;
+  const id = failed.tasks[0].id;
+  await request(f.base, `/api/tasks/${id}/cache`, {}, 'POST');
+  const saved = await waitForState(f, s => s.tasks[0]?.result?.localUrl);
+  assert.equal(saved.tasks[0].result.cacheStatus, 'saved');
+});
+
 test('host must be localhost', async t => {
   const f = await fixture(); t.after(() => f.close());
   const res = await fetch(`${f.base}/api/state`, { headers: { Host: 'evil.example' } });

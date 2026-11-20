@@ -14,6 +14,11 @@ export async function fixture(options = {}) {
   let taskSeq = 0;
   const calls = [];
   const polls = new Map();
+  const flags = {
+    failCreate: Boolean(options.failCreate),
+    failDownload: Boolean(options.failDownload),
+    failPollOnce: Boolean(options.failPollOnce),
+  };
   const ark = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const chunks = [];
@@ -23,6 +28,11 @@ export async function fixture(options = {}) {
     try { body = raw ? JSON.parse(raw) : undefined; } catch { body = raw; }
     if (url.pathname === '/api/v3/contents/generations/tasks' && req.method === 'POST') {
       calls.push({ method: 'POST', path: url.pathname, body, headers: req.headers });
+      if (flags.failCreate) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'upstream unavailable' } }));
+        return;
+      }
       const id = `cgt-test-${++taskSeq}`;
       polls.set(id, { n: 0 });
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -36,6 +46,11 @@ export async function fixture(options = {}) {
       state.n += 1;
       polls.set(id, state);
       calls.push({ method: 'GET', path: url.pathname });
+      if (flags.failPollOnce && state.n === 1) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'rate limited' } }));
+        return;
+      }
       let payload;
       if (state.n === 1) payload = { id, status: 'queued' };
       else if (state.n === 2) payload = { id, status: 'running' };
@@ -49,16 +64,16 @@ export async function fixture(options = {}) {
           duration: 5,
         };
       }
-      if (options.failPollOnce && state.n === 1) {
-        res.writeHead(429, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: 'rate limited' } }));
-        return;
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
       return;
     }
     if (url.pathname === '/fake.mp4') {
+      if (flags.failDownload) {
+        res.writeHead(500);
+        res.end('nope');
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': TINY_MP4.length });
       res.end(TINY_MP4);
       return;
@@ -81,6 +96,7 @@ export async function fixture(options = {}) {
     dataDir,
     calls,
     polls,
+    flags,
     async close() {
       await app.close();
       await new Promise(resolve => ark.close(resolve));

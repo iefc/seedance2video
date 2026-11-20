@@ -185,8 +185,14 @@ export async function createApp({
       await changed();
       await poll(task);
     } catch (error) {
-      task.status = error instanceof AppError && error.status >= 400 && error.status < 500 ? 'failed' : 'unknown';
-      task.error = { message: clean(error.message), code: error.code || 'SubmissionUncertain' };
+      const clientError = error instanceof AppError && error.status >= 400 && error.status < 500;
+      task.status = clientError ? 'failed' : 'unknown';
+      task.error = {
+        message: clientError
+          ? clean(error.message)
+          : '提交结果不确定。请先在方舟控制台确认任务是否已创建，再决定是否重新生成；本地不会自动重复提交。',
+        code: error.code || 'SubmissionUncertain',
+      };
       task.updatedAt = new Date().toISOString();
       await changed();
     }

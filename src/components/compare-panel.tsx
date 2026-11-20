@@ -10,7 +10,7 @@ function Pane({
   task: Task | null;
   onClear: () => void;
 }) {
-  const playUrl = task?.result?.localUrl || task?.result?.remoteUrl;
+  const playUrl = task?.result?.localUrl;
   return (
     <section className="flex min-h-0 flex-col rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
       <div className="flex items-center justify-between border-b border-[var(--color-line)] px-3 py-2">

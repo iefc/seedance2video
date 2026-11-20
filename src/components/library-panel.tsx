@@ -39,7 +39,7 @@ export function LibraryPanel({ studio }: { studio: Studio }) {
           <p className="rounded border border-dashed border-[var(--color-line)] px-4 py-10 text-center text-xs text-[var(--color-muted)]">暂无记录</p>
         ) : (
           tasks.map(task => {
-            const playUrl = task.result?.localUrl || task.result?.remoteUrl;
+            const playUrl = task.result?.localUrl;
             return (
               <article key={task.id} className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -50,6 +50,7 @@ export function LibraryPanel({ studio }: { studio: Studio }) {
                       <span>{task.status}</span>
                       <span>{summary(task)}</span>
                       {task.result?.cacheStatus === 'saved' ? <span className="text-[var(--color-ok)]">已落盘</span> : null}
+                      {task.result?.cacheStatus === 'failed' ? <span className="text-[var(--color-danger)]">保存失败</span> : null}
                     </div>
                     <p className="mt-2 line-clamp-3 text-sm leading-6">{task.prompt}</p>
                   </div>
@@ -57,11 +58,20 @@ export function LibraryPanel({ studio }: { studio: Studio }) {
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button type="button" onClick={() => studio.reuse(task)} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs hover:border-[var(--color-accent)]">复用提示词</button>
+                  {task.result?.cacheStatus === 'failed' && task.result.remoteUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => void studio.recache(task.id).catch(err => studio.showToast(errorMessage(err)))}
+                      className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs"
+                    >
+                      重新保存
+                    </button>
+                  ) : null}
                   {task.status === 'succeeded' && playUrl ? (
                     <>
                       <button type="button" onClick={() => studio.setCompareSlot('left', task.id)} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs">左对比</button>
                       <button type="button" onClick={() => studio.setCompareSlot('right', task.id)} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs">右对比</button>
-                      {task.result?.localUrl ? <a href={`${task.result.localUrl}?download=1`} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs">下载</a> : null}
+                      <a href={`${task.result!.localUrl}?download=1`} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs">下载</a>
                     </>
                   ) : null}
                   <button type="button" onClick={() => { setPendingDelete(task); setError(''); }} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs text-[var(--color-danger)]">删除</button>

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { errorMessage } from '@/lib/api';
 import type { Studio } from '@/hooks/use-studio';
 import type { Parameters } from '@/types';
 
@@ -22,12 +24,14 @@ export function CraftPanel({ studio }: { studio: Studio }) {
   const p = draft.parameters;
   const durations = Array.from({ length: model.maxDuration - model.minDuration + 1 }, (_, i) => i + model.minDuration);
   if (model.autoDuration) durations.push(-1);
+  const [recoverId, setRecoverId] = useState('');
+  const [recoverBusy, setRecoverBusy] = useState(false);
 
   function updateParams(next: Partial<Parameters>) {
     studio.updateDraft(previous => ({ ...previous, parameters: { ...previous.parameters, ...next } }));
   }
 
-  const playUrl = latest?.result?.localUrl || latest?.result?.remoteUrl;
+  const playUrl = latest?.result?.localUrl;
 
   return (
     <div className="mx-auto grid max-w-5xl gap-6 px-4 py-6 lg:grid-cols-[1.15fr_0.85fr]">
@@ -133,8 +137,43 @@ export function CraftPanel({ studio }: { studio: Studio }) {
               <p className="line-clamp-4 text-xs leading-5 text-[var(--color-muted)]">{latest.prompt}</p>
               {latest.error ? <p className="text-xs text-[var(--color-danger)]">{latest.error.message}</p> : null}
               {latest.pollError ? <p className="text-xs text-amber-300/90">轮询：{latest.pollError}</p> : null}
+              {latest.status === 'succeeded' && !playUrl ? (
+                <p className="text-xs text-[var(--color-muted)]">
+                  {latest.result?.cacheStatus === 'saving' || latest.result?.cacheStatus === 'pending'
+                    ? '正在保存到本机…'
+                    : latest.result?.cacheStatus === 'failed'
+                      ? `保存失败：${latest.result.cacheError || '请重新保存'}`
+                      : '等待本机文件就绪'}
+                </p>
+              ) : null}
               {playUrl ? (
                 <video key={playUrl} src={playUrl} controls className="w-full rounded border border-[var(--color-line)] bg-black" />
+              ) : null}
+              {latest.status === 'unknown' ? (
+                <form
+                  className="space-y-2 rounded border border-[var(--color-line)] bg-[var(--color-canvas)] p-3"
+                  onSubmit={async e => {
+                    e.preventDefault();
+                    setRecoverBusy(true);
+                    try {
+                      await studio.recover(latest.id, recoverId.trim());
+                      setRecoverId('');
+                    } catch (err) {
+                      studio.showToast(errorMessage(err));
+                    } finally {
+                      setRecoverBusy(false);
+                    }
+                  }}
+                >
+                  <p className="text-[11px] leading-5 text-[var(--color-muted)]">若方舟控制台已有任务，粘贴 `cgt-` 任务 ID 恢复追踪，避免重复提交产生费用。</p>
+                  <input
+                    value={recoverId}
+                    onChange={e => setRecoverId(e.target.value)}
+                    placeholder="cgt-…"
+                    className="w-full rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs outline-none focus:border-[var(--color-accent)]"
+                  />
+                  <button type="submit" disabled={recoverBusy || !recoverId.trim()} className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs disabled:opacity-40">恢复追踪</button>
+                </form>
               ) : null}
               <div className="flex flex-wrap gap-2">
                 {latest.result?.localUrl ? (
@@ -149,10 +188,7 @@ export function CraftPanel({ studio }: { studio: Studio }) {
                 {latest.result?.cacheStatus === 'failed' ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      studio.showToast('正在重新保存…');
-                      void fetch(`/api/tasks/${latest.id}/cache`, { method: 'POST' });
-                    }}
+                    onClick={() => void studio.recache(latest.id).catch(err => studio.showToast(errorMessage(err)))}
                     className="rounded border border-[var(--color-line)] px-2.5 py-1 text-xs"
                   >
                     重新保存

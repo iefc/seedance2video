@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_MODEL, MODELS } from '../../public/models.js';
-import { api, errorMessage } from '@/lib/api';
+import { ApiError, api, errorMessage } from '@/lib/api';
 import { defaults, normalizeDraft, readDraft, storage } from '@/lib/draft';
 import type { Config, Draft, Snapshot, Task, View } from '@/types';
 
@@ -116,11 +116,23 @@ export function useStudio() {
       setView('craft');
       showToast('已提交生成任务。');
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) setSettingsOpen(true);
       showToast(errorMessage(error));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
+  }
+
+  async function recover(taskId: string, arkTaskId: string) {
+    await api(`/api/tasks/${taskId}/recover`, { method: 'POST', body: { taskId: arkTaskId } });
+    applySnapshot(await api('/api/state'));
+    showToast('已恢复追踪。');
+  }
+
+  async function recache(taskId: string) {
+    await api(`/api/tasks/${taskId}/cache`, { method: 'POST', body: {} });
+    showToast('正在重新保存到本机…');
   }
 
   function reuse(task: Task) {
@@ -191,6 +203,8 @@ export function useStudio() {
     changeModel,
     generate,
     reuse,
+    recover,
+    recache,
     setCompareSlot,
     removeTask,
     applyConfig,

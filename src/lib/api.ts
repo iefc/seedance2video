@@ -1,3 +1,11 @@
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function api<T>(
   path: string,
   options: { method?: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
@@ -17,7 +25,7 @@ export async function api<T>(
   } catch {
     throw new Error('本地服务未返回有效响应，请确认服务正在运行。');
   }
-  if (!response.ok) throw new Error(result.error?.message || `请求失败（${response.status}）`);
+  if (!response.ok) throw new ApiError(result.error?.message || `请求失败（${response.status}）`, response.status);
   return result as T;
 }
 
