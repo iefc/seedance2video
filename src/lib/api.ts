@@ -1,0 +1,24 @@
+export async function api<T>(
+  path: string,
+  options: { method?: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {},
+): Promise<T> {
+  const response = await fetch(path, {
+    method: options.method,
+    signal: options.signal,
+    headers: {
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers,
+    },
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  let result: { error?: { message?: string } };
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error('本地服务未返回有效响应，请确认服务正在运行。');
+  }
+  if (!response.ok) throw new Error(result.error?.message || `请求失败（${response.status}）`);
+  return result as T;
+}
+
+export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : '操作未完成，请重试。');

@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", "Source Han Sans SC", "Noto Sans SC", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+  --color-canvas: #0f1216;
+  --color-panel: #161b22;
+  --color-panel-2: #1c2330;
+  --color-line: #2a3341;
+  --color-ink: #e7ecf3;
+  --color-muted: #8b97a8;
+  --color-accent: #5b8def;
+  --color-accent-2: #3d6fd8;
+  --color-danger: #d4676a;
+  --color-ok: #5fad7e;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
